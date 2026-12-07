@@ -292,21 +292,20 @@ class CompanyMembershipHydrated(BaseModel, frozen=True):
     last_used_at: LastUsedAt
 
 
-class ShopOrderHydratedCompanyMembership(BaseModel, frozen=True):
-    id: CompanyMembershipId
-    user: User
-    company_id: CompanyId
-    company_role: CompanyRole
-    name: Text
-    last_used_at: LastUsedAt
-
-
 class ShopOrderHydrated(BaseModel, frozen=True):
+    class CompanyMembership(BaseModel, frozen=True):
+        id: CompanyMembershipId
+        user: User
+        company_id: CompanyId
+        company_role: CompanyRole
+        name: Text
+        last_used_at: LastUsedAt
+
     id: ShopOrderId
     order_number: Text
     company_id: CompanyId
     department: Department
-    company_membership: ShopOrderHydratedCompanyMembership
+    company_membership: CompanyMembership
     status: ShopOrderStatus
     placed_at: PlacedAt
 """
@@ -441,22 +440,20 @@ from functional_relational_python.outputs.test_flowbase_golden import (
 )
 
 
-class ChannelCampaignDetailsMetaCampaign(BaseModel, frozen=True):
-    id: MetaCampaignId
-    ad_account_id: Text
-
-
-class ChannelCampaignDetailsLinkedInCampaign(BaseModel, frozen=True):
-    id: LinkedInCampaignId
-    campaign_group: Text
-
-
 class ChannelCampaignDetails(BaseModel, frozen=True):
+    class MetaCampaign(BaseModel, frozen=True):
+        id: MetaCampaignId
+        ad_account_id: Text
+
+    class LinkedInCampaign(BaseModel, frozen=True):
+        id: LinkedInCampaignId
+        campaign_group: Text
+
     id: ChannelCampaignId
     company_id: CompanyId
     name: Text
-    meta_campaign: ChannelCampaignDetailsMetaCampaign | None
-    linked_in_campaign: ChannelCampaignDetailsLinkedInCampaign | None
+    meta_campaign: MetaCampaign | None
+    linked_in_campaign: LinkedInCampaign | None
 """
     )
 

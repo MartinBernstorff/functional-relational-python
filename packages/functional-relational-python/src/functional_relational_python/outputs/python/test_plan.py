@@ -127,7 +127,10 @@ def test_a_view_is_planned_into_the_modules_its_layout_gives() -> None:
     ((function,),) = plan.functions.values()
     assert plan.models == {models: (function.model,)}
     assert [model.symbol for model in function.model.with_nested()] == [
-        Symbol(module=models, qualname=(Identifier("EmployeeOverviewDepartment"),)),
+        Symbol(
+            module=models,
+            qualname=(Identifier("EmployeeOverview"), Identifier("Department")),
+        ),
         Symbol(module=models, qualname=(Identifier("EmployeeOverview"),)),
     ]
     assert function.symbol == Symbol(
@@ -697,4 +700,64 @@ def test_a_layout_diagnostic_message_names_the_definition() -> None:
     assert diagnostic.describe().root == (
         "Writes: the models layout returned None for it, not a ModulePath. A "
         "layout returns a ModulePath for every View, WriteModel and Union it receives."
+    )
+
+
+def resolving_department(name: ViewName) -> View:
+    return View(
+        name=name,
+        query=steps.from_(
+            Employee,
+            steps.resolve(
+                named(FieldName("department_id")), steps.omit(FieldName("name"))
+            ),
+        ),
+    )
+
+
+def test_views_in_one_module_may_nest_models_of_one_name() -> None:
+    views = [resolving_department(ViewName(f"View{index}")) for index in range(2)]
+
+    plan = plan_of(
+        compile_all(views),
+        layout(ModulePath("app.views"), ModulePath("app.mappings")),
+    )
+
+    nested = [
+        model.nested[FieldName("department")].symbol.qualname[-1]
+        for planned in plan.models.values()
+        for model in planned
+    ]
+    assert nested[0] == nested[1]
+
+
+def test_a_nested_model_shadowing_a_type_its_parent_uses_clashes() -> None:
+    view = View(
+        name=ViewName("MenteeOverview"),
+        query=steps.from_(
+            Employee,
+            steps.pick([FieldName("id"), FieldName("mentor_id")]),
+            steps.resolve(named(FieldName("mentor_id"))),
+            steps.reverse_via(
+                Employee, FieldName("mentor_id"), steps.pick([FieldName("name")])
+            ),
+        ),
+    )
+    module = ModulePath("app.views")
+
+    assert diagnostics_of(
+        compile_all([view]), PythonLayout.models_only(into(module))
+    ) == (
+        NameClash(
+            scope=Scope(f"{module.root}.{view.name.root}"),
+            name=Identifier(Employee.__name__),
+            origins=(
+                AnnotationText(
+                    f"{module.root}.{view.name.root}.{Employee.__name__} (the model "
+                    f"reverse_via({Employee.__name__}, mentor_id) nests in View "
+                    f"{view.name.root}; set model_name= on it)"
+                ),
+                symbol(Employee).describe(),
+            ),
+        ),
     )

@@ -2775,7 +2775,8 @@ def pipelines(
 
     Each step names only fields the earlier steps kept, and each rename gets a name
     no field has, so it never collides. A resolve selects Reference fields only,
-    and its nested pipeline is drawn the same way over the referenced Entity. A
+    and its nested pipeline is drawn the same way over the referenced Entity.
+    Nested models are named so they shadow no Entity, by `distinctly_named`. A
     reverse follows a one-to-one Reference to `start.model` backwards, onto a name no
     field has, and its nested pipeline is drawn over the referencing Entity. A
     flatten lifts the fields of one such resolve, each renamed to a name no other
@@ -2946,6 +2947,9 @@ def pipelines(
                                 else []
                             ),
                             via_field=via_field,
+                            model_name=distinctly_named
+                            if via_field is ir.ViaField.OMIT or nests(nested, model)
+                            else None,
                         ),
                         *([steps.flatten(name)] if action == "reverse_flatten" else []),
                     )
@@ -2967,8 +2971,29 @@ def pipelines(
                     fields[fields.index(name)] = FieldName(
                         name.root.removesuffix("_id")
                     )
-                drawn.append(steps.resolve(named(*chosen), nested))
+                drawn.append(
+                    steps.resolve(
+                        named(*chosen),
+                        nested,
+                        model_name=distinctly_named if nests(nested, target) else None,
+                    )
+                )
     return steps.pipeline(*drawn)
+
+
+def nests(then: steps.Step, model: type[pydantic.BaseModel]) -> bool:
+    """Whether `then` does anything to `model`, so a field resolved through it
+    holds a nested model."""
+    root = ir.FromModel(from_model=model)
+    return then(root) != root
+
+
+def distinctly_named(field: FieldName) -> ir.NestedModelName:
+    """A nested model's name no Entity has, so it never shadows one a field of its
+    parent is typed by."""
+    return ir.NestedModelName(
+        f"{model_names.CandidateName(field.root).pascal_case().root}Nested"
+    )
 
 
 @st.composite

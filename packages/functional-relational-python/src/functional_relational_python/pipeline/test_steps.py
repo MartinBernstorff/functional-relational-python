@@ -42,6 +42,8 @@ def test_the_subjects_id_is_the_primary_key_under_any_name(field: ir.Field) -> N
             value=lookup(FieldName("department_id"), Department),
             relation=ir.Relation.of(ir.FromModel(from_model=Department)),
             default=ir.NoDefault(),
+            model_name=ir.DefaultModelName(),
+            step=ir.CreatingStep.fake(),
         ),
     ],
     ids=["reference", "reference renamed to id", "looked up", "nested"],

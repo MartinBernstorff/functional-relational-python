@@ -138,15 +138,48 @@ class References(pydantic.BaseModel, frozen=True):
                 return False
 
 
+class NestedModelName(pydantic.RootModel[str], frozen=True):
+    """A name given with `model_name=` to a nested model, e.g. `MetaAdRow`,
+    before it is known to be a valid class name."""
+
+    @staticmethod
+    def fake() -> NestedModelName:
+        return NestedModelName("DepartmentSummary")
+
+
+class DefaultModelName(pydantic.BaseModel, frozen=True):
+    """The name a nested model gets when `model_name=` is not given: its field's
+    name in PascalCase, singular when the field holds a SortedSequence."""
+
+
+type ModelNaming = (
+    NestedModelName | Callable[[FieldName], NestedModelName] | DefaultModelName
+)
+"""How the step creating nested models names them: one name, a name for each
+nested field from its final name, or the default."""
+
+
+class CreatingStep(pydantic.RootModel[str], frozen=True):
+    """The step that created a nested model, as a user wrote it, e.g.
+    `resolve(department_id)` or `reverse(Ad)`. Diagnostics name it, so the user
+    knows where to pass `model_name=`."""
+
+    @staticmethod
+    def fake() -> CreatingStep:
+        return CreatingStep("resolve(department_id)")
+
+
 class Resolve(pydantic.BaseModel, frozen=True):
     """Replaces each selected Reference with the Entity it points to.
 
     `then` is applied to the referenced Entity, as if it were a View's from_model.
+    `model_name` names the nested models this creates.
     """
 
     input: Node
     fields: Select | References
     then: Callable[[Node], Node]
+    model_name: ModelNaming
 
 
 class Flatten(pydantic.BaseModel, frozen=True):
@@ -197,6 +230,7 @@ class Reverse(pydantic.BaseModel, frozen=True):
     then: Callable[[Node], Node]
     name: FieldName | DefaultName
     via_field: ViaField
+    model_name: ModelNaming
 
 
 type UncheckedDefault = object
@@ -892,13 +926,16 @@ class NestedField(pydantic.BaseModel, frozen=True):
 
     Its type is a View model generated from `relation`, built from the Entity
     `value` finds; or for a CollectionLookup a SortedSequence of such models, one
-    per Entity it finds, in its order.
+    per Entity it finds, in its order. `model_name` names that model, and `step`
+    is the step that created it.
     """
 
     name: FieldName
     value: FoundValue
     relation: Relation
     default: DefaultValue | NoDefault
+    model_name: ModelNaming
+    step: CreatingStep
 
     def optionality(self) -> Optionality:
         match self.value:

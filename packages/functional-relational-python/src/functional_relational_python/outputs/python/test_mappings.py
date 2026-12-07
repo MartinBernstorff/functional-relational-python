@@ -386,7 +386,7 @@ def employee_overview(
     return frp_generated_models.EmployeeOverview(
         id=source.id,
         name=source.name,
-        department=frp_generated_models.EmployeeOverviewDepartment(
+        department=frp_generated_models.EmployeeOverview.Department(
             id=department_by_id[source.department_id].id,
             name=department_by_id[source.department_id].name,
             company=company_by_id[department_by_id[source.department_id].company_id],
@@ -407,7 +407,7 @@ def employee_mentor(
         mentor=(
             None
             if source.mentor_id is None
-            else frp_generated_models.EmployeeMentorMentor(
+            else frp_generated_models.EmployeeMentor.Mentor(
                 name=employee_by_id[source.mentor_id].name,
             )
         ),
@@ -568,7 +568,7 @@ def employee_bio(
         profile=(
             None
             if source.id not in profile_by_employee_id
-            else frp_generated_models.EmployeeBioProfile(
+            else frp_generated_models.EmployeeBio.Profile(
                 bio=profile_by_employee_id[source.id].bio,
             )
         ),
@@ -710,10 +710,10 @@ def employee_colleagues(
     ],
 ) -> frp_generated_models.EmployeeColleagues:
     return frp_generated_models.EmployeeColleagues(
-        department=frp_generated_models.EmployeeColleaguesDepartment(
+        department=frp_generated_models.EmployeeColleagues.Department(
             id=department_by_id[source.department_id].id,
             colleagues=functional_relational_python.entity_graph.sorted_sequence.SortedSequence(
-                frp_generated_models.EmployeeColleaguesDepartmentColleagues(
+                frp_generated_models.EmployeeColleagues.Department.Colleague(
                     id=_employee.id,
                     name=_employee.name,
                     mentor_id=_employee.mentor_id,
@@ -756,19 +756,17 @@ class DepartmentStaff(BaseModel, frozen=True):
     employees: SortedSequence[Employee, Literal["id"]]
 
 
-class EmployeeColleaguesDepartmentColleagues(BaseModel, frozen=True):
-    id: EmployeeId
-    name: Text
-    mentor_id: EmployeeId | None
-
-
-class EmployeeColleaguesDepartment(BaseModel, frozen=True):
-    id: DepartmentId
-    colleagues: SortedSequence[EmployeeColleaguesDepartmentColleagues, Literal["id"]]
-
-
 class EmployeeColleagues(BaseModel, frozen=True):
-    department: EmployeeColleaguesDepartment
+    class Department(BaseModel, frozen=True):
+        class Colleague(BaseModel, frozen=True):
+            id: EmployeeId
+            name: Text
+            mentor_id: EmployeeId | None
+
+        id: DepartmentId
+        colleagues: SortedSequence[Colleague, Literal["id"]]
+
+    department: Department
 """
     )
 
@@ -822,11 +820,11 @@ def company_organisation(
     return frp_generated_models.CompanyOrganisation(
         id=source.id,
         departments=functional_relational_python.entity_graph.sorted_sequence.SortedSequence(
-            frp_generated_models.CompanyOrganisationDepartments(
+            frp_generated_models.CompanyOrganisation.Department(
                 id=_department.id,
                 name=_department.name,
                 employees=functional_relational_python.entity_graph.sorted_sequence.SortedSequence(
-                    frp_generated_models.CompanyOrganisationDepartmentsEmployees(
+                    frp_generated_models.CompanyOrganisation.Department.Employee(
                         name=_employee.name,
                     )
                     for _employee in employee_by_department_id.get(_department.id, ())
@@ -855,11 +853,11 @@ def department_mentors(
     return frp_generated_models.DepartmentMentors(
         id=source.id,
         employees=functional_relational_python.entity_graph.sorted_sequence.SortedSequence(
-            frp_generated_models.DepartmentMentorsEmployees(
+            frp_generated_models.DepartmentMentors.Employee(
                 mentor=(
                     None
                     if _employee.mentor_id is None
-                    else frp_generated_models.DepartmentMentorsEmployeesMentor(
+                    else frp_generated_models.DepartmentMentors.Employee.Mentor(
                         name=employee_by_id[_employee.mentor_id].name,
                     )
                 ),
@@ -889,8 +887,8 @@ def department_mentored(
     return frp_generated_models.DepartmentMentored(
         id=source.id,
         employees=functional_relational_python.entity_graph.sorted_sequence.SortedSequence(
-            frp_generated_models.DepartmentMentoredEmployees(
-                mentor=frp_generated_models.DepartmentMentoredEmployeesMentor(),
+            frp_generated_models.DepartmentMentored.Employee(
+                mentor=frp_generated_models.DepartmentMentored.Employee.Mentor(),
             )
             for _employee in employee_by_department_id.get(source.id, ())
         ),
@@ -921,45 +919,39 @@ from functional_relational_python.outputs.python.test_mappings import (
 )
 
 
-class CompanyOrganisationDepartmentsEmployees(BaseModel, frozen=True):
-    name: Text
-
-
-class CompanyOrganisationDepartments(BaseModel, frozen=True):
-    id: DepartmentId
-    name: Text
-    employees: SortedSequence[CompanyOrganisationDepartmentsEmployees, Literal["id"]]
-
-
 class CompanyOrganisation(BaseModel, frozen=True):
+    class Department(BaseModel, frozen=True):
+        class Employee(BaseModel, frozen=True):
+            name: Text
+
+        id: DepartmentId
+        name: Text
+        employees: SortedSequence[Employee, Literal["id"]]
+
     id: CompanyId
-    departments: SortedSequence[CompanyOrganisationDepartments, Literal["id"]]
-
-
-class DepartmentMentorsEmployeesMentor(BaseModel, frozen=True):
-    name: Text
-
-
-class DepartmentMentorsEmployees(BaseModel, frozen=True):
-    mentor: DepartmentMentorsEmployeesMentor | None
+    departments: SortedSequence[Department, Literal["id"]]
 
 
 class DepartmentMentors(BaseModel, frozen=True):
+    class Employee(BaseModel, frozen=True):
+        class Mentor(BaseModel, frozen=True):
+            name: Text
+
+        mentor: Mentor | None
+
     id: DepartmentId
-    employees: SortedSequence[DepartmentMentorsEmployees, Literal["id"]]
-
-
-class DepartmentMentoredEmployeesMentor(BaseModel, frozen=True):
-    pass
-
-
-class DepartmentMentoredEmployees(BaseModel, frozen=True):
-    mentor: DepartmentMentoredEmployeesMentor
+    employees: SortedSequence[Employee, Literal["id"]]
 
 
 class DepartmentMentored(BaseModel, frozen=True):
+    class Employee(BaseModel, frozen=True):
+        class Mentor(BaseModel, frozen=True):
+            pass
+
+        mentor: Mentor
+
     id: DepartmentId
-    employees: SortedSequence[DepartmentMentoredEmployees, Literal["id"]]
+    employees: SortedSequence[Employee, Literal["id"]]
 """
     )
 
@@ -1745,16 +1737,24 @@ class Executed:
         would otherwise ignore a field a mapping function wrongly passes."""
         module = types.ModuleType(Generated.models.root)
         exec(text.root, module.__dict__)
-        # In definition order, so a model is rebuilt after the models it nests.
         for model in vars(module).values():
             if (
                 isinstance(model, type)
                 and issubclass(model, pydantic.BaseModel)
                 and model.__module__ == module.__name__
             ):
-                model.model_config["extra"] = "forbid"
-                _ = model.model_rebuild(force=True)
+                Executed.forbid_extra(model)
         return module
+
+    @staticmethod
+    def forbid_extra(model: type[pydantic.BaseModel]) -> None:
+        """Makes `model`, and every model nested in its class, forbid extra
+        fields: the nested ones first, so `model` is rebuilt after them."""
+        for nested in vars(model).values():
+            if isinstance(nested, type) and issubclass(nested, pydantic.BaseModel):
+                Executed.forbid_extra(nested)
+        model.model_config["extra"] = "forbid"
+        _ = model.model_rebuild(force=True)
 
 
 @contextlib.contextmanager
@@ -2207,7 +2207,7 @@ def employee_unread_mentor(
 ) -> frp_generated_models.EmployeeUnreadMentor:
     _ = employee_by_id[_required(source.mentor_id, source, "mentor_id")]
     return frp_generated_models.EmployeeUnreadMentor(
-        mentor=frp_generated_models.EmployeeUnreadMentorMentor(),
+        mentor=frp_generated_models.EmployeeUnreadMentor.Mentor(),
     )
 
 
@@ -2221,7 +2221,7 @@ def employee_profiled(
 ) -> frp_generated_models.EmployeeProfiled:
     return frp_generated_models.EmployeeProfiled(
         id=source.id,
-        profile=frp_generated_models.EmployeeProfiledProfile(
+        profile=frp_generated_models.EmployeeProfiled.Profile(
             id=_required(
                 profile_by_employee_id.get(source.id),
                 source,
@@ -2249,7 +2249,7 @@ def employee_mentors_mentor(
         mentor=(
             None
             if source.mentor_id is None
-            else frp_generated_models.EmployeeMentorsMentorMentor(
+            else frp_generated_models.EmployeeMentorsMentor.Mentor(
                 mentor_id=_required(
                     employee_by_id[source.mentor_id].mentor_id,
                     employee_by_id[source.mentor_id],
@@ -2281,8 +2281,8 @@ def employee_unread_mentors_mentor(
         mentor=(
             None
             if source.mentor_id is None
-            else frp_generated_models.EmployeeUnreadMentorsMentorMentor(
-                mentor=frp_generated_models.EmployeeUnreadMentorsMentorMentorMentor(),
+            else frp_generated_models.EmployeeUnreadMentorsMentor.Mentor(
+                mentor=frp_generated_models.EmployeeUnreadMentorsMentor.Mentor.Mentor(),
             )
         ),
     )
