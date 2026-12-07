@@ -179,9 +179,10 @@ class PascalCase(pydantic.RootModel[str], frozen=True):
 class ModelNames(pydantic.BaseModel, frozen=True):
     """A generated model's name, and the names of the models nested in it.
 
-    `nested` has an entry for each NestedField of the model's Relation. Whether
-    two of these names clash depends on the module they are generated into, so
-    the outputs check that.
+    `nested` has an entry for each NestedField of the model's Relation. A nested
+    model is generated as a class nested in its parent's, so whether its name
+    clashes depends on its siblings and on the names its parent's fields use,
+    which the outputs check.
     """
 
     name: ModelName
@@ -195,7 +196,8 @@ class ModelNames(pydantic.BaseModel, frozen=True):
         """The name of the model `field` is typed by: the `model_name` given to
         the step creating it, or else the field's name in PascalCase, in the
         singular for a SortedSequence. `department` is `Department`, and `ads`
-        is `Ad`."""
+        is `Ad`; a SortedSequence named as `reverse` names it is named after its
+        Entity, so `purchases` of `Purchase` is `Purchase`."""
         match field.model_name:
             case ir.NestedModelName() as given:
                 return CandidateName(given.root)
@@ -205,7 +207,12 @@ class ModelNames(pydantic.BaseModel, frozen=True):
                 return CandidateName(name_of(field.name).root)
         name = CandidateName(field.name.root)
         match field.value:
-            case ir.CollectionLookup():
+            case ir.CollectionLookup() as found:
+                entity = found.entity().__name__
+                # A field `reverse` named is the Entity's name in the plural, which
+                # `singular` cannot always undo: `purchases` is not `purchas`.
+                if PascalCase(entity).snake_case().plural() == name:
+                    return CandidateName(entity)
                 return name.singular().pascal_case()
             case ir.Lookup() | ir.ReverseLookup() | ir.ChainedLookup():
                 return name.pascal_case()

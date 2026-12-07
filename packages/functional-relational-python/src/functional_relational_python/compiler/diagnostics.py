@@ -102,16 +102,16 @@ class ModelNameForSeveralModels(pydantic.BaseModel, Diagnostic, frozen=True):
     `model_name`, so they would share a class name."""
 
     view: DefinitionName
-    from_model: ir.FromModelName
+    step: ir.CreatingStep
     name: ir.NestedModelName
     fields: tuple[FieldName, ...]
 
     def describe(self) -> DiagnosticMessage:
-        fields = ", ".join(f"{self.from_model.root}.{f.root}" for f in self.fields)
+        fields = ", ".join(field.root for field in self.fields)
         return DiagnosticMessage(
-            f"{self.view.root}: model_name='{self.name.root}' would name the models "
-            f"nested in each of {fields}. Give model_name= a function of the field "
-            "name instead."
+            f"{self.view.root}: {self.step.root} gives model_name='{self.name.root}' "
+            f"to the models nested in each of {fields}. Give model_name= a function "
+            "of the field name instead."
         )
 
 

@@ -67,9 +67,20 @@ class Member(pydantic.BaseModel):
     previous_department_id: DepartmentId
 
 
+class PurchaseId(Id[int]):
+    pass
+
+
+class Purchase(pydantic.BaseModel):
+    """An Entity whose plural `singular` cannot undo: `purchases`."""
+
+    id: PurchaseId
+    department_id: DepartmentId
+
+
 def graph() -> EntityGraph:
     return EntityGraph.build(
-        [Department, Member], IdBase.fake(), OneToOneMarker.fake()
+        [Department, Member, Purchase], IdBase.fake(), OneToOneMarker.fake()
     ).unwrap()
 
 
@@ -359,6 +370,11 @@ def by_title(field: FieldName) -> NestedModelName:
             nesting(steps.reverse_via(Member, FieldName("department_id"))),
             (ModelName("Member"),),
         ),
+        (nesting(steps.reverse(Purchase)), (ModelName("Purchase"),)),
+        (
+            nesting(steps.reverse(Purchase, name=FieldName("orders"))),
+            (ModelName("Order"),),
+        ),
         (
             View(
                 name=ViewName.fake(),
@@ -406,6 +422,8 @@ def by_title(field: FieldName) -> NestedModelName:
     ids=[
         "resolved-is-named-after-its-field",
         "collection-is-singular",
+        "collection-named-by-reverse-is-named-after-its-entity",
+        "renamed-collection-is-singular",
         "given-name",
         "function-of-the-final-field-name",
         "short-name-not-a-class-name",
@@ -436,7 +454,9 @@ def test_a_nested_model_is_named_after_its_field_unless_given_a_name(
             (
                 diagnostics.ModelNameForSeveralModels(
                     view=ViewName.fake(),
-                    from_model=ir.FromModelName("Member"),
+                    step=ir.CreatingStep(
+                        "resolve(department_id, previous_department_id)"
+                    ),
                     name=NestedModelName("Unit"),
                     fields=(FieldName("department"), FieldName("previous_department")),
                 ),
@@ -488,7 +508,7 @@ def test_a_model_name_must_name_exactly_one_nested_model_or_be_a_function(
 def test_model_name_diagnostics_say_where_to_fix_them() -> None:
     several = diagnostics.ModelNameForSeveralModels(
         view=ViewName("MemberSummary"),
-        from_model=ir.FromModelName("Member"),
+        step=ir.CreatingStep("resolve(department_id, previous_department_id)"),
         name=NestedModelName("Unit"),
         fields=(FieldName("department"), FieldName("previous_department")),
     )
@@ -498,9 +518,10 @@ def test_model_name_diagnostics_say_where_to_fix_them() -> None:
 
     assert (several.describe(), without.describe()) == (
         DiagnosticMessage(
-            "MemberSummary: model_name='Unit' would name the models nested in each "
-            "of Member.department, Member.previous_department. Give model_name= a "
-            "function of the field name instead."
+            "MemberSummary: resolve(department_id, previous_department_id) gives "
+            "model_name='Unit' to the models nested in each of department, "
+            "previous_department. Give model_name= a function of the field name "
+            "instead."
         ),
         DiagnosticMessage(
             "MemberSummary: resolve(department_id) creates no nested model, so "

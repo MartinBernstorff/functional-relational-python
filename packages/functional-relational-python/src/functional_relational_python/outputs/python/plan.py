@@ -6,9 +6,9 @@ the models nested in it, and for each Union, of Views or of WriteModels, the Sym
 of its model, a `type` alias. For each View and Union of Views, when the layout
 asks for them, it also decides its mapping function's Symbol and lookup
 parameters. Every problem that depends on where things are generated (a name
-bound twice in one module, a type that cannot be imported, a module that defines
-what it would be overwritten with) is found here, once. The renderers in
-`models` and `mappings` read the plan and cannot fail.
+bound twice in one module or in one model's class body, a type that cannot be
+imported, a module that defines what it would be overwritten with) is found here,
+once. The renderers in `models` and `mappings` read the plan and cannot fail.
 
 The compiler has already checked the names themselves (`model_names`).
 """
@@ -1525,7 +1525,21 @@ class Namespace:
                 child.symbol.qualname[-1],
                 AnnotationText(f"{child.symbol.describe().root} ({child.role().root})"),
             )
-        for used in model.uses - children:
+        names = {child.symbol.qualname[-1] for child in model.nested.values()}
+        for field in model.fields:
+            # A field binds its name in the class body only by its default, but
+            # pydantic reads a class of the field's name as its default too.
+            if Identifier(field.field.name.root) in names:
+                namespace.define(
+                    Identifier(field.field.name.root),
+                    AnnotationText(
+                        f"the field {model.symbol.describe().root}."
+                        f"{field.field.name.root}"
+                    ),
+                )
+        # Each nested class subclasses the default base, by its name in this body.
+        bases = {ModelPlan.default_base} if children else set[Symbol]()
+        for used in (model.uses - children) | bases:
             namespace.refer(used.bound_name(), used.imported().describe())
         return namespace
 

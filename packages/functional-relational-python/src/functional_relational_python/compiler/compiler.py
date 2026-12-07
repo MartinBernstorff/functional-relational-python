@@ -884,52 +884,31 @@ def _check_resolve(
         for field in relation.fields
     )
     resolved = relation.with_fields(tuple(check.field for check in checked))
-    # A field that resolved is a new object; one left as it was is not.
-    changed = tuple(
-        (field, check.field)
+    # A selected NestedField is not a Reference, and stays as it was.
+    nested = tuple(
+        (field.name, check.field)
         for field, check in zip(relation.fields, checked, strict=True)
-        if check.field is not field
+        if isinstance(check.field, ir.NestedField)
+        and not isinstance(field, ir.NestedField)
     )
-    reported = (
-        *(d for check in checked for d in check.diagnostics),
-        *_misplaced_model_name(view, relation.from_model, node.model_name, changed),
-    )
-    if not reported:
-        return resolved
-    return Poisoned(recovered=resolved, diagnostics=reported)
-
-
-def _misplaced_model_name(
-    view: DefinitionName,
-    from_model: ir.FromModelName,
-    model_name: ir.ModelNaming,
-    resolved: Sequence[tuple[ir.RelationField, ir.RelationField]],
-) -> tuple[diagnostics.CompileDiagnostic, ...]:
-    """Why the `model_name` of a `resolve` cannot name the nested models of the
-    fields it `resolved`, each a Reference and what it resolved to: one name for
-    several, or no nested model to name."""
-    nested = tuple(field for _, field in resolved if isinstance(field, ir.NestedField))
-    match model_name:
-        case ir.DefaultModelName():
-            return ()
+    reported = tuple(d for check in checked for d in check.diagnostics)
+    match node.model_name:
         case ir.NestedModelName() as name if len(nested) > 1:
-            return (
+            references = ", ".join(reference.root for reference, _ in nested)
+            reported = (
+                *reported,
                 diagnostics.ModelNameForSeveralModels(
                     view=view,
-                    from_model=from_model,
+                    step=ir.CreatingStep(f"resolve({references})"),
                     name=name,
-                    fields=tuple(field.name for field in nested),
-                ),
-            )
-        case _ if resolved and not nested:
-            names = ", ".join(reference.name.root for reference, _ in resolved)
-            return (
-                diagnostics.ModelNameWithoutNestedModel(
-                    view=view, step=ir.CreatingStep(f"resolve({names})")
+                    fields=tuple(field.name for _, field in nested),
                 ),
             )
         case _:
-            return ()
+            pass
+    if not reported:
+        return resolved
+    return Poisoned(recovered=resolved, diagnostics=reported)
 
 
 def _resolve_field(
@@ -1203,29 +1182,13 @@ def _reversed(
             step = ir.CreatingStep(f"reverse({node.entity.__name__})")
         case FieldName() as via:
             step = ir.CreatingStep(f"reverse_via({node.entity.__name__}, {via.root})")
-    checked = _resolved(
+    return _resolved(
         entity_graph,
         view,
         name,
         found,
         _Nesting(then=then, model_name=node.model_name, step=step),
     )
-    match node.model_name:
-        case ir.DefaultModelName():
-            return checked
-        case _:
-            pass
-    match checked.field:
-        case ir.NestedField():
-            return checked
-        case ir.Field():
-            return _CheckedField(
-                field=checked.field,
-                diagnostics=(
-                    *checked.diagnostics,
-                    diagnostics.ModelNameWithoutNestedModel(view=view, step=step),
-                ),
-            )
 
 
 def _resolved(
@@ -1247,8 +1210,17 @@ def _resolved(
     root = ir.FromModel(from_model=found.entity())
     nested = nesting.then(root)
     if nested == root:
+        match nesting.model_name:
+            case ir.DefaultModelName():
+                misplaced = ()
+            case _:
+                misplaced = (
+                    diagnostics.ModelNameWithoutNestedModel(
+                        view=view, step=nesting.step
+                    ),
+                )
         return _CheckedField(
-            field=ir.Field.looked_up(name, found, default), diagnostics=()
+            field=ir.Field.looked_up(name, found, default), diagnostics=misplaced
         )
     match _check_node(entity_graph, view, nested):
         case ir.Relation() as relation:

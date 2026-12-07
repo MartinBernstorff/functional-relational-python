@@ -52,6 +52,7 @@ from functional_relational_python.outputs.python.test_mappings import (
 )
 from functional_relational_python.outputs.python.test_models import WithUnsupported
 from functional_relational_python.pipeline import conditions, steps
+from functional_relational_python.pipeline.ir import NestedModelName
 from functional_relational_python.pipeline.unions import UnionName
 from functional_relational_python.pipeline.views import View, ViewName
 from functional_relational_python.support.identifier import Identifier
@@ -758,6 +759,56 @@ def test_a_nested_model_shadowing_a_type_its_parent_uses_clashes() -> None:
                     f"{view.name.root}; set model_name= on it)"
                 ),
                 symbol(Employee).describe(),
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_name", "other"),
+    [
+        (
+            NestedModelName("mentor_id"),
+            "the field app.views.EmployeeOverview.mentor_id",
+        ),
+        (NestedModelName("BaseModel"), "pydantic.BaseModel"),
+    ],
+    ids=["a-field-of-the-parent", "the-base-of-a-sibling"],
+)
+def test_a_nested_model_named_like_what_its_parent_body_uses_clashes(
+    model_name: NestedModelName, other: str
+) -> None:
+    view = View(
+        name=ViewName("EmployeeOverview"),
+        query=steps.from_(
+            Employee,
+            steps.resolve(
+                named(FieldName("department_id")),
+                steps.omit(FieldName("name")),
+                model_name=model_name,
+            ),
+        ),
+    )
+    module = ModulePath("app.views")
+
+    assert diagnostics_of(
+        compile_all([view]), PythonLayout.models_only(into(module))
+    ) == (
+        NameClash(
+            scope=Scope(f"{module.root}.{view.name.root}"),
+            name=Identifier(model_name.root),
+            origins=tuple(
+                sorted(
+                    [
+                        AnnotationText(
+                            f"{module.root}.{view.name.root}.{model_name.root} (the "
+                            "model resolve(department_id) nests in View "
+                            f"{view.name.root}; set model_name= on it)"
+                        ),
+                        AnnotationText(other),
+                    ],
+                    key=lambda text: text.root,
+                )
             ),
         ),
     )
