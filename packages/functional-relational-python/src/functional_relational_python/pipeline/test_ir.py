@@ -133,6 +133,8 @@ def test_a_nested_field_is_as_optional_as_its_lookup() -> None:
             from_model=ir.FromModelName("Employee"), fields=(), filters=()
         ),
         default=ir.NoDefault(),
+        model_name=ir.DefaultModelName(),
+        step=ir.CreatingStep.fake(),
     )
 
     assert field.optionality() == Optionality.OPTIONAL
@@ -193,11 +195,15 @@ def test_lookups_are_one_per_entity_nested_included_in_first_use_order() -> None
                                 filters=(),
                             ),
                             default=ir.NoDefault(),
+                            model_name=ir.DefaultModelName(),
+                            step=ir.CreatingStep.fake(),
                         ),
                     ),
                     filters=(),
                 ),
                 default=ir.NoDefault(),
+                model_name=ir.DefaultModelName(),
+                step=ir.CreatingStep.fake(),
             ),
             ir.Field.looked_up(FieldName("department"), department, ir.NoDefault()),
         ),

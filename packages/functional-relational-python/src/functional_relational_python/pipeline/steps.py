@@ -213,17 +213,30 @@ def references() -> ir.References:
     return ir.References()
 
 
-def resolve(fields: ir.Select | ir.References, *then: Step) -> Step:
+def resolve(
+    fields: ir.Select | ir.References,
+    *then: Step,
+    model_name: ir.NestedModelName
+    | Callable[[FieldName], ir.NestedModelName]
+    | None = None,
+) -> Step:
     """Replaces each Reference in `fields` with the Entity it points to.
 
     A `department_id` field becomes `department`. The steps in `then` form a
     pipeline applied to each referenced Entity; without them, the field holds the
     Entity itself.
+
+    With steps, the field holds a generated nested model, named after the field:
+    `Department`. `model_name` names it instead: a NestedModelName when this
+    resolves one Reference, or a function from each resolved field's final name.
     """
+    # `model_name` is optional, unlike TY-k8 asks, so that the common call stays
+    # short.
     nested = pipeline(*then)
+    naming = _model_naming(model_name)
 
     def step(node: ir.Node) -> ir.Node:
-        return ir.Resolve(input=node, fields=fields, then=nested)
+        return ir.Resolve(input=node, fields=fields, then=nested, model_name=naming)
 
     return step
 
@@ -233,6 +246,9 @@ def reverse(
     *then: Step,
     name: FieldName | None = None,
     via_field: ir.ViaField = ir.ViaField.OMIT,
+    model_name: ir.NestedModelName
+    | Callable[[FieldName], ir.NestedModelName]
+    | None = None,
 ) -> Step:
     """Adds a field holding what references the subject by `entity`'s one
     Reference to it.
@@ -255,10 +271,19 @@ def reverse(
     The steps in `then` form a pipeline applied to `entity`, or for a many-to-one
     Reference to each `entity`, which may resolve and reverse in turn but not
     filter with `where`.
+
+    A nested model is named after the field, in the singular for a many-to-one
+    Reference: `Ad` for `ads`. `model_name` names it instead.
     """
-    # `name` and `via_field` are optional, unlike TY-k8 asks, so that the common
-    # call stays short.
-    return _reversing(entity, ir.SoleReference(), then, name, via_field)
+    # `name`, `via_field` and `model_name` are optional, unlike TY-k8 asks, so
+    # that the common call stays short.
+    return _Reversal(
+        entity=entity,
+        via=ir.SoleReference(),
+        name=ir.DefaultName() if name is None else name,
+        via_field=via_field,
+        model_name=_model_naming(model_name),
+    ).step(then)
 
 
 def reverse_via(
@@ -267,36 +292,55 @@ def reverse_via(
     *then: Step,
     name: FieldName | None = None,
     via_field: ir.ViaField = ir.ViaField.OMIT,
+    model_name: ir.NestedModelName
+    | Callable[[FieldName], ir.NestedModelName]
+    | None = None,
 ) -> Step:
     """Like `reverse`, following `entity`'s Reference `via` backwards.
 
     For an `entity` with several References to the subject. By default `via` is
     dropped from each `entity`, as for `reverse`.
     """
-    return _reversing(entity, via, then, name, via_field)
+    return _Reversal(
+        entity=entity,
+        via=via,
+        name=ir.DefaultName() if name is None else name,
+        via_field=via_field,
+        model_name=_model_naming(model_name),
+    ).step(then)
 
 
-def _reversing(
-    entity: type[pydantic.BaseModel],
-    via: FieldName | ir.SoleReference,
-    then: Iterable[Step],
-    name: FieldName | None,
-    via_field: ir.ViaField,
-) -> Step:
-    nested = pipeline(*then)
-    field_name = ir.DefaultName() if name is None else name
+class _Reversal(pydantic.BaseModel, frozen=True):
+    """What a `reverse` or `reverse_via` follows backwards, and how it names the
+    field it adds and that field's nested model."""
 
-    def step(node: ir.Node) -> ir.Node:
-        return ir.Reverse(
-            input=node,
-            entity=entity,
-            via=via,
-            then=nested,
-            name=field_name,
-            via_field=via_field,
-        )
+    entity: type[pydantic.BaseModel]
+    via: FieldName | ir.SoleReference
+    name: FieldName | ir.DefaultName
+    via_field: ir.ViaField
+    model_name: ir.ModelNaming
 
-    return step
+    def step(self, then: Iterable[Step]) -> Step:
+        nested = pipeline(*then)
+
+        def step(node: ir.Node) -> ir.Node:
+            return ir.Reverse(
+                input=node,
+                entity=self.entity,
+                via=self.via,
+                then=nested,
+                name=self.name,
+                via_field=self.via_field,
+                model_name=self.model_name,
+            )
+
+        return step
+
+
+def _model_naming(
+    model_name: ir.NestedModelName | Callable[[FieldName], ir.NestedModelName] | None,
+) -> ir.ModelNaming:
+    return ir.DefaultModelName() if model_name is None else model_name
 
 
 def flatten(fields: FieldName | ir.Select) -> Step:

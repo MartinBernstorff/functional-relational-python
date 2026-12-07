@@ -6,9 +6,9 @@ the models nested in it, and for each Union, of Views or of WriteModels, the Sym
 of its model, a `type` alias. For each View and Union of Views, when the layout
 asks for them, it also decides its mapping function's Symbol and lookup
 parameters. Every problem that depends on where things are generated (a name
-bound twice in one module, a type that cannot be imported, a module that defines
-what it would be overwritten with) is found here, once. The renderers in
-`models` and `mappings` read the plan and cannot fail.
+bound twice in one module or in one model's class body, a type that cannot be
+imported, a module that defines what it would be overwritten with) is found here,
+once. The renderers in `models` and `mappings` read the plan and cannot fail.
 
 The compiler has already checked the names themselves (`model_names`).
 """
@@ -222,8 +222,9 @@ class PythonLayout(pydantic.BaseModel, frozen=True):
 
 
 class Scope(pydantic.RootModel[str], frozen=True):
-    """Where generated source binds names: a module such as `app.views`, or a
-    function such as `app.mappings.company_public`."""
+    """Where generated source binds names: a module such as `app.views`, a class
+    such as `app.views.EmployeeOverview`, or a function such as
+    `app.mappings.company_public`."""
 
 
 class GeneratedIntoDefiningModule(pydantic.BaseModel, Diagnostic, frozen=True):
@@ -399,11 +400,16 @@ class ModelField(pydantic.BaseModel, frozen=True):
     default: ValueExpression | ir.NoDefault
 
 
+class OwnModel(pydantic.BaseModel, frozen=True):
+    """A View's or WriteModel's own model, which no step created."""
+
+
 class ModelPlan(pydantic.BaseModel, frozen=True):
     """One model to generate, and the models nested in it.
 
     `base` is the class it subclasses, as source. `uses` is every Symbol its class
     statement refers to: the base, the fields' types and the nested models.
+    `step` is the step that created a nested model.
     """
 
     default_base: typing.ClassVar[Symbol] = Symbol(
@@ -416,6 +422,24 @@ class ModelPlan(pydantic.BaseModel, frozen=True):
     fields: tuple[ModelField, ...]
     uses: frozenset[Symbol]
     nested: Mapping[FieldName, ModelPlan]
+    step: ir.CreatingStep | OwnModel
+
+    def role(self) -> AnnotationText:
+        """What this model is, for a diagnostic: for a nested model, with where
+        to rename it."""
+        match self.view:
+            case ViewName():
+                definition = f"View {self.view.root}"
+            case WriteModelName():
+                definition = f"WriteModel {self.view.root}"
+        match self.step:
+            case OwnModel():
+                return AnnotationText(f"the model of {definition}")
+            case ir.CreatingStep() as step:
+                return AnnotationText(
+                    f"the model {step.root} nests in {definition}; set model_name= "
+                    "on it"
+                )
 
     def nested_in(self, field: ir.NestedField) -> ModelPlan:
         return self.nested[field.name]
@@ -1110,9 +1134,13 @@ class _ModelPlanner:
         planner.used.use(compiled.from_model)
         match compiled:
             case compiler.CompiledView(names=names):
-                plan = planner.plan(names.model, compiled.relation, compiled.base)
+                plan = planner.plan(
+                    names.model, compiled.relation, compiled.base, OwnModel(), ()
+                )
             case compiler.CompiledWriteModel(names=names):
-                plan = planner.plan(names, compiled.relation, compiled.base)
+                plan = planner.plan(
+                    names, compiled.relation, compiled.base, OwnModel(), ()
+                )
         return _PlannedModel(
             plan=plan,
             diagnostics=(*planner.diagnostics, *planner.used.diagnostics()),
@@ -1123,8 +1151,14 @@ class _ModelPlanner:
         names: ModelNames,
         relation: ir.Relation,
         base: type[pydantic.BaseModel],
+        step: ir.CreatingStep | OwnModel,
+        enclosing: tuple[Identifier, ...],
     ) -> ModelPlan:
-        """The model of `relation`, subclassing `base`.
+        """The model of `relation`, subclassing `base`, created by `step`, as a
+        class nested in the class `enclosing` names, or at the top of the module.
+
+        A nested model is a class nested in its parent's, so its name need only
+        differ from its siblings' and from the names its parent's fields use.
 
         The compiler has checked that each kept field `base` declares has the type
         it declares, so the model inherits it, unless a step gave it a default,
@@ -1136,6 +1170,7 @@ class _ModelPlanner:
         rendered_base = base_renderer.render_base(base)
         self._record(base_renderer, uses)
         nested: dict[FieldName, ModelPlan] = {}
+        qualname = (*enclosing, names.name.identifier())
         for field in relation.fields:
             renderer = _AnnotationRenderer(
                 self.view, field.name, self.one_to_one_marker
@@ -1153,20 +1188,24 @@ class _ModelPlanner:
                 case ir.NestedField(value=found, relation=nested_relation):
                     self.used.use(found.entity())
                     model = self.plan(
-                        names.nested_in(field), nested_relation, pydantic.BaseModel
+                        names.nested_in(field),
+                        nested_relation,
+                        pydantic.BaseModel,
+                        field.step,
+                        qualname,
                     )
                     nested[field.name] = model
                     uses.add(model.symbol)
+                    # The class body defines it, so refers to it by its own name.
+                    local = TypeExpression(model.symbol.qualname[-1].root)
                     match found:
                         case ir.CollectionLookup():
                             uses |= SortedSequenceAnnotation.symbols
                             rendered = SortedSequenceAnnotation.of(
-                                model.symbol.reference(), Symbol.reference
+                                local, Symbol.reference
                             )
                         case ir.Lookup() | ir.ReverseLookup() | ir.ChainedLookup():
-                            rendered = field.optionality().annotate_text(
-                                model.symbol.reference()
-                            )
+                            rendered = field.optionality().annotate_text(local)
             fields.append(
                 ModelField(
                     field=field,
@@ -1177,11 +1216,12 @@ class _ModelPlanner:
             self._record(renderer, uses)
         return ModelPlan(
             view=self.view,
-            symbol=Symbol(module=self.module, qualname=(names.name.identifier(),)),
+            symbol=Symbol(module=self.module, qualname=qualname),
             base=rendered_base,
             fields=tuple(fields),
             uses=frozenset(uses),
             nested=nested,
+            step=step,
         )
 
     def _record(self, renderer: _AnnotationRenderer, uses: set[Symbol]) -> None:
@@ -1395,28 +1435,27 @@ class PythonPlan(pydantic.BaseModel, frozen=True):
             )
             for union in self.unions.get(module, ())
         ]
-        for model in (
-            nested
-            for own in self.models.get(module, ())
-            for nested in own.with_nested()
-        ):
-            match model.view:
-                case ViewName():
-                    definition = f"View {model.view.root}"
-                case WriteModelName():
-                    definition = f"WriteModel {model.view.root}"
-            defined.append(
-                (model.symbol, AnnotationText(f"the model of {definition}"), model.uses)
-            )
-        for symbol, role, uses in defined:
+        defined.extend(
+            (model.symbol, model.role(), model.uses)
+            for model in self.models.get(module, ())
+        )
+        for symbol, role, _ in defined:
             namespace.define(
                 symbol.bound_name(),
                 AnnotationText(f"{symbol.describe().root} ({role.root})"),
             )
-            for used in uses:
-                if used.module != module:
-                    namespace.refer(used.bound_name(), used.imported().describe())
-        return namespace.clashes()
+        nested = tuple(
+            model for own in self.models.get(module, ()) for model in own.with_nested()
+        )
+        for used in (
+            *(used for _, _, uses in defined for used in uses),
+            *(used for model in nested for used in model.uses),
+        ):
+            if used.module != module:
+                namespace.refer(used.bound_name(), used.imported().describe())
+        yield from namespace.clashes()
+        for model in nested:
+            yield from Namespace.of_class(model).clashes()
 
     def _function_clashes(self, module: ModulePath) -> Iterable[NameClash]:
         """The names the mapping functions of `module`, their imports and the
@@ -1474,6 +1513,35 @@ class Namespace:
         """Refers to `module` by its full path, so to its top-level package."""
         top_level = module.top_level()
         self.refer(top_level, AnnotationText(f"the module {top_level.root}"))
+
+    @staticmethod
+    def of_class(model: ModelPlan) -> Namespace:
+        """A model's class body: the models nested in it, and the names its
+        fields' types refer to, which those would shadow."""
+        namespace = Namespace(Scope(model.symbol.describe().root))
+        children = {child.symbol for child in model.nested.values()}
+        for child in model.nested.values():
+            namespace.define(
+                child.symbol.qualname[-1],
+                AnnotationText(f"{child.symbol.describe().root} ({child.role().root})"),
+            )
+        names = {child.symbol.qualname[-1] for child in model.nested.values()}
+        for field in model.fields:
+            # A field binds its name in the class body only by its default, but
+            # pydantic reads a class of the field's name as its default too.
+            if Identifier(field.field.name.root) in names:
+                namespace.define(
+                    Identifier(field.field.name.root),
+                    AnnotationText(
+                        f"the field {model.symbol.describe().root}."
+                        f"{field.field.name.root}"
+                    ),
+                )
+        # Each nested class subclasses the default base, by its name in this body.
+        bases = {ModelPlan.default_base} if children else set[Symbol]()
+        for used in (model.uses - children) | bases:
+            namespace.refer(used.bound_name(), used.imported().describe())
+        return namespace
 
     @staticmethod
     def of_function(function: FunctionPlan) -> Namespace:

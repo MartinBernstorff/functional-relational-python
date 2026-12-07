@@ -333,7 +333,7 @@ def test_nested_models_subclass_the_default_base() -> None:
 
     text = generate([tree], [], single_module(ModulePath.fake())).files[0].text.root
 
-    assert "class CompanyTreeParent(BaseModel, frozen=True):\n" in text
+    assert "    class Parent(BaseModel, frozen=True):\n" in text
     assert "class CompanyTree(NamedBase, frozen=True):\n" in text
 
 
@@ -434,13 +434,12 @@ class CompanyWithParent(BaseModel, frozen=True):
     parent: Company | None
 
 
-class CompanyTreeParent(BaseModel, frozen=True):
-    name: Text
-
-
 class CompanyTree(BaseModel, frozen=True):
+    class Parent(BaseModel, frozen=True):
+        name: Text
+
     id: CompanyId
-    parent: CompanyTreeParent | None
+    parent: Parent | None
 """
     )
 

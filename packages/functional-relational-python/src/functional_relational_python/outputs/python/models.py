@@ -5,6 +5,7 @@ Everything here is pure: it builds file contents and touches no filesystem.
 `generated_files` writes and checks them.
 """
 
+import textwrap
 import typing
 from collections.abc import Sequence
 
@@ -38,6 +39,11 @@ class FieldDeclaration(pydantic.RootModel[str], frozen=True):
     """One field of a model's class body, e.g. `name: Text | None = None`."""
 
 
+class ClassStatement(pydantic.RootModel[str], frozen=True):
+    """A `class` statement declaring a model and the models nested in it, as ruff
+    formats it, ending in a newline."""
+
+
 class AliasStatement(pydantic.RootModel[str], frozen=True):
     """A `type` statement declaring a Union model, as ruff formats it."""
 
@@ -61,11 +67,7 @@ class ModelsRenderer:
                 path=module.file_path(),
                 text=ModelsRenderer._module(
                     module,
-                    tuple(
-                        model
-                        for view in plan.models.get(module, ())
-                        for model in view.with_nested()
-                    ),
+                    plan.models.get(module, ()),
                     plan.unions.get(module, ()),
                     first_party,
                 ),
@@ -80,14 +82,20 @@ class ModelsRenderer:
         unions: Sequence[UnionPlan],
         first_party: FirstParty,
     ) -> FileText:
-        """The classes of `models`, then the `type` statements of `unions`."""
+        """The classes of `models`, each with its nested models' classes inside
+        it, then the `type` statements of `unions`."""
         imports = (
             ImportBlock(
                 modules=frozenset(),
                 symbols=frozenset(
                     symbol
                     for symbol in (
-                        *(symbol for model in models for symbol in model.uses),
+                        *(
+                            symbol
+                            for own in models
+                            for model in own.with_nested()
+                            for symbol in model.uses
+                        ),
                         *(symbol for union in unions for symbol in union.uses()),
                     )
                     if symbol.module.root != "builtins" and symbol.module != module
@@ -98,21 +106,27 @@ class ModelsRenderer:
             .root
         )
 
-        classes = "\n\n".join(
-            f"class {model.symbol.bound_name().root}({model.base.root}, frozen=True):\n"
-            + (
-                "".join(
-                    f"    {declaration.root}\n"
-                    for field in model.fields
-                    for declaration in ModelsRenderer._declarations(field)
-                )
-                or "    pass\n"
-            )
-            for model in models
-        )
+        classes = "\n\n".join(ModelsRenderer._class(model).root for model in models)
         aliases = "".join(f"{ModelsRenderer._alias(union).root}\n" for union in unions)
         body = "\n\n".join(part for part in (classes, aliases) if part)
         return FileText(f"{ModelsRenderer.header.root}\n{imports}\n\n{body}")
+
+    @staticmethod
+    def _class(model: ModelPlan) -> ClassStatement:
+        """The class of `model`, its nested models' classes first in its body,
+        as ruff formats it."""
+        name = model.symbol.qualname[-1].root
+        nested = "\n".join(
+            textwrap.indent(ModelsRenderer._class(child).root, "    ")
+            for child in model.nested.values()
+        )
+        fields = "".join(
+            f"    {declaration.root}\n"
+            for field in model.fields
+            for declaration in ModelsRenderer._declarations(field)
+        )
+        body = "\n".join(part for part in (nested, fields) if part) or "    pass\n"
+        return ClassStatement(f"class {name}({model.base.root}, frozen=True):\n{body}")
 
     @staticmethod
     def _alias(union: UnionPlan) -> AliasStatement:

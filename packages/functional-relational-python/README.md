@@ -195,9 +195,9 @@ All in `functional_relational_python.steps`. A field is named with
 | `rename(field, new)` | Renames a field. With a `select`, `new` maps each old name to its new name. |
 | `where(condition)` | Keeps only the rows for which `condition` is true. Views only, not in a nested pipeline. |
 | `require(fields)` | Narrows `X \| None` to `X`. A row whose field is `None` is an error, not dropped. |
-| `resolve(fields, *then)` | Replaces each Reference with the Entity it points to, `department_id` becoming `department`. `then` is a pipeline applied to that Entity. `fields` is a `select` or `references()`. |
+| `resolve(fields, *then, model_name=None)` | Replaces each Reference with the Entity it points to, `department_id` becoming `department`. `then` is a pipeline applied to that Entity. `fields` is a `select` or `references()`. |
 | `flatten(fields)` | Replaces a resolved field with the fields of its Entity. |
-| `reverse(entity, *then, name=None, via_field=ViaField.OMIT)` | Adds a field holding what references this row by `entity`'s one Reference to it: for a one-to-one Reference the `entity` or `None`, for a many-to-one Reference every such `entity`, in a `SortedSequence` by `id`. The Reference back to this row is dropped unless `via_field=ViaField.KEEP`. |
+| `reverse(entity, *then, name=None, via_field=ViaField.OMIT, model_name=None)` | Adds a field holding what references this row by `entity`'s one Reference to it: for a one-to-one Reference the `entity` or `None`, for a many-to-one Reference every such `entity`, in a `SortedSequence` by `id`. The Reference back to this row is dropped unless `via_field=ViaField.KEEP`. |
 | `reverse_via(entity, via, *then, ...)` | `reverse`, for an `entity` with several References to this row. |
 | `add(name, annotation, default)` | Declares a field with no value from the from_model, e.g. a union tag. A View's added field needs a default. |
 | `default(fields, value)` | Sets the default of fields in the generated model. |
@@ -206,6 +206,19 @@ All in `functional_relational_python.steps`. A field is named with
 
 `Query.then(*steps)` extends a query, so Views can share a base query, and an
 update WriteModel can extend the create WriteModel's.
+
+### Nested models
+
+A field that `resolve`, `reverse` or `reverse_via` gives a nested pipeline holds a
+nested model. It is generated as a class nested in its parent's, named after its
+field, in the singular for a `SortedSequence`: `EmployeeCard.Department`, or
+`DepartmentStaff.Employee` for `reverse(Employee)`'s `employees`. Nested names
+are best-effort: rely on them through the View's model, not as stable API.
+
+`model_name=` names it instead: a `NestedModelName`, or a function from the
+field's final name to one, for a `resolve` that resolves several References. A
+nested model named like a sibling, a field, or a type its parent uses is an
+error that names the step to give `model_name=`.
 
 ### Conditions
 

@@ -97,6 +97,38 @@ class ResolvedNameCollision(pydantic.BaseModel, Diagnostic, frozen=True):
         )
 
 
+class ModelNameForSeveralModels(pydantic.BaseModel, Diagnostic, frozen=True):
+    """A `resolve` creating several nested models gives them all one
+    `model_name`, so they would share a class name."""
+
+    view: DefinitionName
+    step: ir.CreatingStep
+    name: ir.NestedModelName
+    fields: tuple[FieldName, ...]
+
+    def describe(self) -> DiagnosticMessage:
+        fields = ", ".join(field.root for field in self.fields)
+        return DiagnosticMessage(
+            f"{self.view.root}: {self.step.root} gives model_name='{self.name.root}' "
+            f"to the models nested in each of {fields}. Give model_name= a function "
+            "of the field name instead."
+        )
+
+
+class ModelNameWithoutNestedModel(pydantic.BaseModel, Diagnostic, frozen=True):
+    """`model_name` is given to a step that creates no nested model: without
+    steps of its own, its field holds the Entity itself."""
+
+    view: DefinitionName
+    step: ir.CreatingStep
+
+    def describe(self) -> DiagnosticMessage:
+        return DiagnosticMessage(
+            f"{self.view.root}: {self.step.root} creates no nested model, so "
+            "model_name= has nothing to name. Give it steps, or drop model_name=."
+        )
+
+
 class ReverseFromNonEntity(pydantic.BaseModel, Diagnostic, frozen=True):
     """`reverse` was applied to a subject that is not an Entity, so no Reference
     can point to it."""
@@ -796,6 +828,8 @@ type CompileDiagnostic = (
     | NotAReference
     | UnresolvableReference
     | ResolvedNameCollision
+    | ModelNameForSeveralModels
+    | ModelNameWithoutNestedModel
     | ReverseFromNonEntity
     | ReverseOfNonEntity
     | NoReferenceToSubject

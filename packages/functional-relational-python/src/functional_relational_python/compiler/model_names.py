@@ -54,6 +54,34 @@ class InvalidUnionName(pydantic.BaseModel, Diagnostic, frozen=True):
 class CandidateName(pydantic.RootModel[str], frozen=True):
     """A name that was derived for something, before it is known to be valid."""
 
+    @staticmethod
+    def fake() -> CandidateName:
+        return CandidateName("department")
+
+    def singular(self) -> CandidateName:
+        """This name, in snake_case, in the singular: undoes `plural`, so
+        `categories` is `category`, `boxes` is `box`, and `ads` is `ad`. A name
+        that is not plural is kept: `staff` is `staff`.
+
+        `plural` gives some names the same plural, e.g. `ties` for `tie` and
+        `ty`, and `singular` picks the one `plural` would give it by its first
+        rule: `ty`."""
+        name = self.root
+        if re.search(r"[^aeiou_]ies$", name):
+            return CandidateName(f"{name[:-3]}y")
+        if re.search(r"(s|x|z|ch|sh)es$", name):
+            return CandidateName(name[:-2])
+        if name.endswith("s"):
+            return CandidateName(name[:-1])
+        return self
+
+    def pascal_case(self) -> CandidateName:
+        """This name, in snake_case, in PascalCase: `head_office` is
+        `HeadOffice`."""
+        return CandidateName(
+            "".join(part[:1].upper() + part[1:] for part in self.root.split("_"))
+        )
+
     def plural(self) -> CandidateName:
         """This name, in snake_case, in the plural: `category` is `categories`,
         `box` is `boxes`, `ad` is `ads`, and `day` is `days`."""
@@ -67,16 +95,18 @@ class CandidateName(pydantic.RootModel[str], frozen=True):
 
 class InvalidNestedModelName(pydantic.BaseModel, Diagnostic, frozen=True):
     """The model of a resolved field with a nested pipeline would get a name that
-    is not a valid class name."""
+    is not a valid class name. `step` is the step that created it."""
 
     view: DefinitionName
     field: FieldName
     name: CandidateName
+    step: ir.CreatingStep
 
     def describe(self) -> DiagnosticMessage:
         return DiagnosticMessage(
             f"{self.view.root}.{self.field.root}: the nested model would be named "
-            f"'{self.name.root}', which is not a valid Python class name."
+            f"'{self.name.root}', which is not a valid Python class name. Set "
+            f"model_name= on {self.step.root}."
         )
 
 
@@ -149,7 +179,10 @@ class PascalCase(pydantic.RootModel[str], frozen=True):
 class ModelNames(pydantic.BaseModel, frozen=True):
     """A generated model's name, and the names of the models nested in it.
 
-    `nested` has an entry for each NestedField of the model's Relation.
+    `nested` has an entry for each NestedField of the model's Relation. A nested
+    model is generated as a class nested in its parent's, so whether its name
+    clashes depends on its siblings and on the names its parent's fields use,
+    which the outputs check.
     """
 
     name: ModelName
@@ -159,11 +192,30 @@ class ModelNames(pydantic.BaseModel, frozen=True):
         return self.nested[field.name]
 
     @staticmethod
-    def nested_name(parent: ModelName, field: FieldName) -> CandidateName:
-        """The model a nested resolved field is typed by: `EmployeeDepartment` for
-        the field `department` of `Employee`."""
-        pascal = "".join(part[:1].upper() + part[1:] for part in field.root.split("_"))
-        return CandidateName(f"{parent.root}{pascal}")
+    def nested_name(field: ir.NestedField) -> CandidateName:
+        """The name of the model `field` is typed by: the `model_name` given to
+        the step creating it, or else the field's name in PascalCase, in the
+        singular for a SortedSequence. `department` is `Department`, and `ads`
+        is `Ad`; a SortedSequence named as `reverse` names it is named after its
+        Entity, so `purchases` of `Purchase` is `Purchase`."""
+        match field.model_name:
+            case ir.NestedModelName() as given:
+                return CandidateName(given.root)
+            case ir.DefaultModelName():
+                pass
+            case name_of:
+                return CandidateName(name_of(field.name).root)
+        name = CandidateName(field.name.root)
+        match field.value:
+            case ir.CollectionLookup() as found:
+                entity = found.entity().__name__
+                # A field `reverse` named is the Entity's name in the plural, which
+                # `singular` cannot always undo: `purchases` is not `purchas`.
+                if PascalCase(entity).snake_case().plural() == name:
+                    return CandidateName(entity)
+                return name.singular().pascal_case()
+            case ir.Lookup() | ir.ReverseLookup() | ir.ChainedLookup():
+                return name.pascal_case()
 
     @staticmethod
     def of(
@@ -178,14 +230,14 @@ class ModelNames(pydantic.BaseModel, frozen=True):
                     continue
                 case ir.NestedField(relation=nested_relation):
                     pass
-            candidate = ModelNames.nested_name(name, field.name)
+            candidate = ModelNames.nested_name(field)
             match Identifier.of(candidate):
                 case Ok():
                     pass
                 case Err():
                     reported.append(
                         InvalidNestedModelName(
-                            view=view, field=field.name, name=candidate
+                            view=view, field=field.name, name=candidate, step=field.step
                         )
                     )
                     continue

@@ -884,7 +884,28 @@ def _check_resolve(
         for field in relation.fields
     )
     resolved = relation.with_fields(tuple(check.field for check in checked))
+    # A selected NestedField is not a Reference, and stays as it was.
+    nested = tuple(
+        (field.name, check.field)
+        for field, check in zip(relation.fields, checked, strict=True)
+        if isinstance(check.field, ir.NestedField)
+        and not isinstance(field, ir.NestedField)
+    )
     reported = tuple(d for check in checked for d in check.diagnostics)
+    match node.model_name:
+        case ir.NestedModelName() as name if len(nested) > 1:
+            references = ", ".join(reference.root for reference, _ in nested)
+            reported = (
+                *reported,
+                diagnostics.ModelNameForSeveralModels(
+                    view=view,
+                    step=ir.CreatingStep(f"resolve({references})"),
+                    name=name,
+                    fields=tuple(field.name for _, field in nested),
+                ),
+            )
+        case _:
+            pass
     if not reported:
         return resolved
     return Poisoned(recovered=resolved, diagnostics=reported)
@@ -920,7 +941,17 @@ def _resolve_field(
         invalid := ViewModelNames.check_field(view, relation.from_model, name)
     ):
         return _CheckedField(field=field, diagnostics=invalid)
-    return _resolved(entity_graph, view, node.then, name, found)
+    return _resolved(
+        entity_graph,
+        view,
+        name,
+        found,
+        _Nesting(
+            then=node.then,
+            model_name=node.model_name,
+            step=ir.CreatingStep(f"resolve({field.name.root})"),
+        ),
+    )
 
 
 def _lookup(
@@ -1146,18 +1177,30 @@ def _reversed(
             found = ir.CollectionLookup(
                 target=node.entity, via=reference.field, id_type=reference.id_type
             )
-    return _resolved(entity_graph, view, then, name, found)
+    match node.via:
+        case ir.SoleReference():
+            step = ir.CreatingStep(f"reverse({node.entity.__name__})")
+        case FieldName() as via:
+            step = ir.CreatingStep(f"reverse_via({node.entity.__name__}, {via.root})")
+    return _resolved(
+        entity_graph,
+        view,
+        name,
+        found,
+        _Nesting(then=then, model_name=node.model_name, step=step),
+    )
 
 
 def _resolved(
     entity_graph: EntityGraph,
     view: DefinitionName,
-    then: Callable[[ir.Node], ir.Node],
     name: FieldName,
     found: ir.FoundValue,
+    nesting: _Nesting,
 ) -> _CheckedField:
     """The field holding the looked-up Entity, or each of the Entities a
-    CollectionLookup finds, after `then` if it does anything.
+    CollectionLookup finds, after `nesting.then` if it does anything, with its
+    nested model named as `nesting` says.
 
     Without a nested pipeline the field is typed by the Entity class itself. The
     field is new, so it has no default: a resolved Reference's default was for an
@@ -1165,10 +1208,19 @@ def _resolved(
     """
     default = ir.NoDefault()
     root = ir.FromModel(from_model=found.entity())
-    nested = then(root)
+    nested = nesting.then(root)
     if nested == root:
+        match nesting.model_name:
+            case ir.DefaultModelName():
+                misplaced = ()
+            case _:
+                misplaced = (
+                    diagnostics.ModelNameWithoutNestedModel(
+                        view=view, step=nesting.step
+                    ),
+                )
         return _CheckedField(
-            field=ir.Field.looked_up(name, found, default), diagnostics=()
+            field=ir.Field.looked_up(name, found, default), diagnostics=misplaced
         )
     match _check_node(entity_graph, view, nested):
         case ir.Relation() as relation:
@@ -1182,10 +1234,24 @@ def _resolved(
     )
     return _CheckedField(
         field=ir.NestedField(
-            name=name, value=found, relation=relation.unfiltered(), default=default
+            name=name,
+            value=found,
+            relation=relation.unfiltered(),
+            default=default,
+            model_name=nesting.model_name,
+            step=nesting.step,
         ),
         diagnostics=(*reported, *misplaced),
     )
+
+
+class _Nesting(pydantic.BaseModel, frozen=True):
+    """A step's nested pipeline, how it names the nested model that may create,
+    and the step itself."""
+
+    then: Callable[[ir.Node], ir.Node]
+    model_name: ir.ModelNaming
+    step: ir.CreatingStep
 
 
 class _Unliftable(pydantic.BaseModel, frozen=True):

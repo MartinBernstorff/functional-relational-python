@@ -3,6 +3,8 @@
 from functional_relational_python.pipeline.ir import (
     FieldPredicate,
     FieldRenaming,
+    ModelNaming,
+    NestedModelName,
     TypeTransform,
     ViaField,
 )
@@ -32,6 +34,8 @@ from functional_relational_python.pipeline.steps import (
 __all__ = [
     "FieldPredicate",
     "FieldRenaming",
+    "ModelNaming",
+    "NestedModelName",
     "Query",
     "Step",
     "TypeTransform",
